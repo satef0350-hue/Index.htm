@@ -155,6 +155,10 @@
     color:var(--muted);font-size:11px;font-weight:700;padding:6px 2px;cursor:pointer;
   }
   nav.tabbar button.active{color:var(--green);}
+  nav.tabbar{padding-left:2px;padding-right:2px;}
+  nav.tabbar button{font-size:10px;padding:6px 0;}
+  .weekhead{display:flex;justify-content:space-between;align-items:center;background:var(--card-warm);border-radius:12px;padding:9px 12px;margin-bottom:6px;font-size:12.5px;font-weight:800;}
+  .weekhead .ws{font-size:12px;font-weight:800;}
   nav.tabbar svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;}
 
   .page{display:none;}
@@ -308,6 +312,10 @@
   <button data-tab="tx">
     <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
     العمليات
+  </button>
+  <button data-tab="income">
+    <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+    الدخل
   </button>
   <button data-tab="bills">
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
@@ -562,6 +570,22 @@ function accountTotals(){
 
 // ---------- rendering ----------
 let activeTab = 'home';
+let incomeRange = 'month'; // 'month' | 'week'
+
+function localDateStr(d){
+  d = d || new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function parseLocal(str){ const [y,m,dd] = str.split('-').map(Number); return new Date(y, m-1, dd); }
+// الأسبوع بيبدأ يوم السبت وبينتهي الجمعة
+function weekStartStr(str){
+  const d = parseLocal(str);
+  d.setDate(d.getDate() - ((d.getDay()+1) % 7));
+  return localDateStr(d);
+}
+function addDaysStr(str, n){ const d = parseLocal(str); d.setDate(d.getDate()+n); return localDateStr(d); }
+function fmtDay(str){ const d = parseLocal(str); return d.getDate()+' '+MONTHS_AR[d.getMonth()]; }
+function weekLabel(ws){ return fmtDay(ws)+' – '+fmtDay(addDaysStr(ws,6)); }
 
 function render(){
   const app = document.getElementById('app');
@@ -587,6 +611,7 @@ function render(){
 
   if(activeTab==='home') html += renderHome();
   else if(activeTab==='tx') html += renderTx();
+  else if(activeTab==='income') html += renderIncome();
   else if(activeTab==='bills') html += renderBills();
   else if(activeTab==='archive') html += renderArchive();
   else if(activeTab==='settings') html += renderSettings();
@@ -685,15 +710,9 @@ function renderHome(){
   `;
 }
 
-function renderTx(){
-  const list = [...state.expenses].sort((a,b)=> (b.date||'').localeCompare(a.date||'') || b.id.localeCompare(a.id));
-  let rows = '';
-  if(list.length===0){
-    rows = `<div class="empty">مفيش عمليات مسجّلة لسه.</div>`;
-  } else {
-    rows = list.map(e=>{
-      if(e.type==='transfer'){
-        return `
+function txRowHtml(e){
+  if(e.type==='transfer'){
+    return `
       <div class="txrow">
         <div class="txicon">🔁</div>
         <div class="txbody">
@@ -703,10 +722,10 @@ function renderTx(){
         <div class="txamt" style="color:var(--muted);">⇄ ${fmt(e.amount)}</div>
         <button class="txdel" data-del="${e.id}">✕</button>
       </div>`;
-      }
-      const isIncome = e.type==='income';
-      const acc = state.accounts.find(a=>a.id===e.account);
-      return `
+  }
+  const isIncome = e.type==='income';
+  const acc = state.accounts.find(a=>a.id===e.account);
+  return `
       <div class="txrow">
         <div class="txicon ${isIncome?'income':''}">${isIncome?'💰':catIcon(e.category)}</div>
         <div class="txbody">
@@ -716,11 +735,84 @@ function renderTx(){
         <div class="txamt ${isIncome?'plus':'minus'}">${isIncome?'+':'-'} ${fmt(e.amount)}</div>
         <button class="txdel" data-del="${e.id}">✕</button>
       </div>`;
-    }).join('');
-  }
-  return `<div class="card"><h2>كل العمليات (${list.length})</h2>${rows}</div>`;
 }
 
+function renderTx(){
+  const list = [...state.expenses].sort((a,b)=> (b.date||'').localeCompare(a.date||'') || b.id.localeCompare(a.id));
+  if(list.length===0){
+    return `<div class="card"><h2>كل العمليات (0)</h2><div class="empty">مفيش عمليات مسجّلة لسه.</div></div>`;
+  }
+  const thisWeek = weekStartStr(localDateStr());
+  const groups = new Map();
+  list.forEach(e=>{
+    const k = e.date ? weekStartStr(e.date) : 'none';
+    if(!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  });
+  let html = '';
+  groups.forEach((items, k)=>{
+    const inc = items.filter(e=>e.type==='income').reduce((t,e)=>t+Number(e.amount),0);
+    const exp = items.filter(e=>e.type==='expense').reduce((t,e)=>t+Number(e.amount),0);
+    const title = k==='none' ? 'بدون تاريخ' : (k===thisWeek ? 'الأسبوع ده · ' : '')+weekLabel(k);
+    html += `
+    <div class="card">
+      <div class="weekhead">
+        <span>${title}</span>
+        <span class="ws">${inc?`<span style="color:var(--green);">+${fmt(inc)}</span> `:''}${exp?`<span style="color:var(--red);">-${fmt(exp)}</span>`:''}</span>
+      </div>
+      ${items.map(txRowHtml).join('')}
+    </div>`;
+  });
+  return `<div class="catmini" style="margin:0 4px 10px;font-weight:700;">كل العمليات (${list.length}) — مقسّمة بالأسبوع (من السبت للجمعة)</div>${html}`;
+}
+
+function renderIncome(){
+  const today = localDateStr();
+  const ws = weekStartStr(today), we = addDaysStr(ws,6);
+  let items = state.expenses.filter(e=>e.type==='income');
+  if(incomeRange==='week') items = items.filter(e=>e.date && e.date>=ws && e.date<=we);
+  items.sort((a,b)=> (b.date||'').localeCompare(a.date||'') || b.id.localeCompare(a.id));
+  const total = items.reduce((t,e)=>t+Number(e.amount),0);
+
+  const byAcc = new Map();
+  items.forEach(e=>{
+    const acc = state.accounts.find(a=>a.id===e.account);
+    const name = acc ? acc.name : (e.accountName || 'حساب محذوف');
+    byAcc.set(name, (byAcc.get(name)||0) + Number(e.amount));
+  });
+  const accRows = [...byAcc.entries()].map(([name,amt])=>`
+    <div class="catrow"><div class="catname">${name}</div><div class="catamt">${fmt(amt)} <span style="font-size:11px;color:var(--muted);font-weight:600;">ج.م</span></div></div>`).join('');
+
+  const rangeLabel = incomeRange==='week' ? 'الأسبوع ده ('+weekLabel(ws)+')' : (state.monthLabel || 'الشهر ده');
+  const rows = items.length ? items.map(e=>{
+    const acc = state.accounts.find(a=>a.id===e.account);
+    return `
+      <div class="txrow">
+        <div class="txicon income">💰</div>
+        <div class="txbody">
+          <div class="txname">${e.note || e.categoryName}</div>
+          <div class="txmeta">${acc?acc.name:(e.accountName||'')}${e.date?' · '+e.date:''}</div>
+        </div>
+        <div class="txamt plus">+ ${fmt(e.amount)}</div>
+      </div>`;
+  }).join('') : `<div class="empty">مفيش دخل مسجّل في الفترة دي.</div>`;
+
+  return `
+    <div class="card">
+      <h2>مجموع الدخل</h2>
+      <div class="rowline" style="margin-bottom:14px;">
+        <button class="chip ${incomeRange==='month'?'sel':''}" data-incrange="month" type="button">الشهر</button>
+        <button class="chip ${incomeRange==='week'?'sel':''}" data-incrange="week" type="button">الأسبوع</button>
+      </div>
+      <div class="field" style="background:var(--card-warm);padding:16px;border-radius:14px;text-align:center;margin-bottom:6px;">
+        <div class="catmini">إجمالي اللي دخلك — ${rangeLabel}</div>
+        <div style="font-weight:900;font-size:30px;margin-top:4px;color:var(--green);">${fmt(total)} <span style="font-size:14px;color:var(--muted);font-weight:700;">ج.م</span></div>
+        <div class="catmini" style="margin-top:4px;">${items.length} عملية دخل</div>
+      </div>
+    </div>
+    ${byAcc.size ? `<div class="card"><h2>الدخل حسب الحساب</h2>${accRows}</div>` : ''}
+    <div class="card"><h2>تفاصيل الدخل</h2>${rows}</div>`;
+}
 
 // ---------- ألوان التطبيق ----------
 function openThemeSheet(){
@@ -777,7 +869,7 @@ function openTransferSheet(){
     state.expenses.push({
       id: uid(), type:'transfer', category:null, categoryName:'تحويل',
       account: a.id, accountName: a.name, toAccount: b.id, toAccountName: b.name,
-      amount: amt, note, date: new Date().toISOString().slice(0,10),
+      amount: amt, note, date: localDateStr(),
     });
     a.balance = Number(a.balance||0) - amt;
     b.balance = Number(b.balance||0) + amt;
@@ -1013,7 +1105,7 @@ function openPayBillSheet(billId){
     const entry = {
       id: uid(), type:'expense', category:null, categoryName:'مستحق: '+bill.name,
       account: payAcc, accountName: payAccName,
-      amount: bill.amount, note: bill.name, date: new Date().toISOString().slice(0,10),
+      amount: bill.amount, note: bill.name, date: localDateStr(),
     };
     state.expenses.push(entry);
     const acc = state.accounts.find(a=>a.id===payAcc);
@@ -1080,7 +1172,7 @@ function openPayCommitmentSheet(commitId){
     const entry = {
       id: uid(), type:'expense', category:null, categoryName:'التزام: '+c.name,
       account: payAcc, accountName: payAccName,
-      amount: c.amount, note: c.name, date: new Date().toISOString().slice(0,10),
+      amount: c.amount, note: c.name, date: localDateStr(),
     };
     state.expenses.push(entry);
     const acc = state.accounts.find(a=>a.id===payAcc);
@@ -1229,7 +1321,7 @@ function openAddExpenseSheet(){
       category: selType==='expense' ? selCat : null,
       categoryName: selType==='expense' ? selCatName : 'دخل إضافي',
       account: selAcc, accountName: selAccName,
-      amount: amt, note, date: new Date().toISOString().slice(0,10),
+      amount: amt, note, date: localDateStr(),
     };
     state.expenses.push(entry);
     const acc = state.accounts.find(a=>a.id===selAcc);
@@ -1386,7 +1478,7 @@ function openQuickAddSheet(accId, accName){
     const entry = {
       id: uid(), type:'income', category:null, categoryName:'دخل إضافي',
       account: accId, accountName: accName,
-      amount: amt, note, date: new Date().toISOString().slice(0,10),
+      amount: amt, note, date: localDateStr(),
     };
     state.expenses.push(entry);
     const acc = state.accounts.find(a=>a.id===accId);
@@ -1401,6 +1493,9 @@ function openQuickAddSheet(accId, accName){
 function attachHomeEvents(){
   const endBtn = document.getElementById('btnEndMonth');
   if(endBtn) endBtn.addEventListener('click', openEndMonthSheet);
+  document.querySelectorAll('[data-incrange]').forEach(b=>b.addEventListener('click', ()=>{
+    incomeRange = b.dataset.incrange; render();
+  }));
   const themeBtn = document.getElementById('btnTheme');
   if(themeBtn) themeBtn.addEventListener('click', openThemeSheet);
   const trBtn = document.getElementById('btnTransfer');
@@ -1648,7 +1743,7 @@ async function checkCommitmentReminders(){
   registerBackgroundCheck();
   syncCommitmentsToSW();
 
-  const todayKey = new Date().toISOString().slice(0,10);
+  const todayKey = localDateStr();
   const storeKey = 'notifiedCommitments_'+todayKey;
   let notifiedIds = [];
   try{ notifiedIds = JSON.parse(localStorage.getItem(storeKey) || '[]'); }catch(e){}
