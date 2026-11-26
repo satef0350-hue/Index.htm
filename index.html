@@ -177,7 +177,10 @@
     animation:up .25s ease;
   }
   @keyframes up{from{transform:translateY(30px);opacity:0;}to{transform:translateY(0);opacity:1;}}
-  .sheet h3{font-size:18px;font-weight:800;margin:0 0 18px;}
+  .sheet{position:relative;}
+  .sheet h3{font-size:18px;font-weight:800;margin:0 0 18px;padding-left:44px;}
+  .sheetx{position:absolute;top:16px;left:16px;width:34px;height:34px;border-radius:50%;border:none;background:var(--card-warm);color:var(--muted);font-size:16px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2;}
+  button,.chip,.iconbtn,.quickaddbtn,.txdel{touch-action:manipulation;}
   .field{margin-bottom:14px;}
   .field label{display:block;font-size:12px;color:var(--muted);font-weight:700;margin-bottom:6px;}
   .field input, .field select{
@@ -494,9 +497,10 @@ async function loadState(){
   ready = true;
 }
 
-async function saveState(){
+function saveState(){
+  // مش بنستنى رد السيرفر: Firestore بيحفظ على الجهاز فوراً وبيرفع لوحده لما النت يرجع
   try{
-    await userDocRef().set({
+    userDocRef().set({
       salary: salaryBalance(),
       accounts: state.accounts,
       categories: state.categories,
@@ -506,16 +510,18 @@ async function saveState(){
       bills: state.bills,
       commitments: state.commitments,
       theme: state.theme,
-    }, {merge:true});
-    syncCommitmentsToSW();
-  }
-  catch(e){ console.error('save failed', e); showToast('تعذر الحفظ على السحابة، تأكد من الإنترنت'); }
-}
-async function saveArchiveIndex(){
-  try{
-    await userDocRef().set({ archiveIndex: archiveIndex }, {merge:true});
+    }, {merge:true}).catch(e=>{ console.error('save failed', e); showToast('تعذر الحفظ على السحابة'); });
   }
   catch(e){ console.error('save failed', e); }
+  syncCommitmentsToSW();
+  return Promise.resolve();
+}
+function saveArchiveIndex(){
+  try{
+    userDocRef().set({ archiveIndex: archiveIndex }, {merge:true}).catch(e=>console.error('save failed', e));
+  }
+  catch(e){ console.error('save failed', e); }
+  return Promise.resolve();
 }
 
 // ---------- computations ----------
@@ -1250,13 +1256,57 @@ function renderSettings(){
 }
 
 // ---------- sheet / modal ----------
+let sheetHistory = false;   // فيه خانة في تاريخ المتصفح للنافذة المفتوحة؟
+let tabPushed = false;      // فيه خانة في التاريخ لتاب غير الرئيسية؟
+let ignorePops = 0;         // رجوع إحنا اللي عملناه بالكود (مش من الموبايل)
+
 function openSheet(html){
-  document.getElementById('sheetContent').innerHTML = html;
+  document.getElementById('sheetContent').innerHTML =
+    '<button class="sheetx" id="sheetX" type="button" aria-label="إغلاق">✕</button>' + html;
   document.getElementById('overlay').classList.add('show');
+  document.getElementById('sheetX').addEventListener('click', ()=>closeSheet());
+  if(!sheetHistory){
+    try{ history.pushState({sheet:1}, ''); sheetHistory = true; }catch(e){}
+  }
 }
-function closeSheet(){
+function closeSheet(fromPop){
   document.getElementById('overlay').classList.remove('show');
+  if(sheetHistory){
+    sheetHistory = false;
+    if(fromPop !== true){
+      ignorePops++;
+      try{ history.back(); }catch(e){ ignorePops--; }
+    }
+  }
 }
+function setTab(name, fromPop){
+  activeTab = name;
+  document.querySelectorAll('#tabbar button').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
+  if(!fromPop){
+    if(name!=='home' && !tabPushed){
+      try{ history.pushState({tab:1}, ''); tabPushed = true; }catch(e){}
+    } else if(name==='home' && tabPushed){
+      tabPushed = false; ignorePops++;
+      try{ history.back(); }catch(e){ ignorePops--; }
+    }
+  }
+  render();
+}
+window.addEventListener('popstate', ()=>{
+  if(ignorePops>0){ ignorePops--; return; }
+  const ov = document.getElementById('overlay');
+  if(sheetHistory && ov.classList.contains('show')){ closeSheet(true); return; }
+  sheetHistory = false;
+  if(tabPushed){ tabPushed = false; if(activeTab!=='home') setTab('home', true); }
+});
+// منع الضغط المتكرر على أزرار الحفظ جوه النوافذ
+document.addEventListener('click', (ev)=>{
+  const b = ev.target.closest && ev.target.closest('#overlay .btn');
+  if(!b) return;
+  const now = Date.now();
+  if(b._t && now - b._t < 700){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
+  b._t = now;
+}, true);
 
 function openAddExpenseSheet(){
   const catChips = state.categories.map(c=>`<button class="chip" data-cat="${c.id}" data-catname="${c.name}">${c.name}</button>`).join('');
@@ -1405,7 +1455,7 @@ function openEndMonthSheet(){
       accountBalances: accountBalancesSnapshot,
       bills: state.bills,
     };
-    try{ await archiveDocRef(key).set(archived); }catch(e){ console.error(e); }
+    try{ archiveDocRef(key).set(archived).catch(e=>console.error(e)); }catch(e){ console.error(e); }
     archiveIndex.push({key, label: state.monthLabel, salary: salaryBalance(), totalExpenses: totalExpenses()});
     await saveArchiveIndex();
 
@@ -1423,8 +1473,7 @@ function openEndMonthSheet(){
     state.monthLabel = currentMonthLabel();
     await saveState();
     closeSheet();
-    activeTab = 'home';
-    render();
+    setTab('home');
     showToast('تم أرشفة الشهر وبدء شهر جديد 🎉');
   });
 }
@@ -1558,7 +1607,7 @@ function attachHomeEvents(){
     const key = b.dataset.delarchive;
     archiveIndex = archiveIndex.filter(m=>m.key!==key);
     await saveArchiveIndex();
-    try{ await archiveDocRef(key).delete(); }catch(e){ console.error(e); }
+    try{ archiveDocRef(key).delete().catch(e=>console.error(e)); }catch(e){ console.error(e); }
     render(); showToast('اتحذف الشهر من الأرشيف');
   }));
   document.querySelectorAll('[data-delacc]').forEach(b=>b.addEventListener('click', async ()=>{
@@ -1591,10 +1640,7 @@ document.getElementById('overlay').addEventListener('click', (e)=>{ if(e.target.
 document.getElementById('tabbar').addEventListener('click', (e)=>{
   const btn = e.target.closest('button[data-tab]');
   if(!btn) return;
-  activeTab = btn.dataset.tab;
-  document.querySelectorAll('#tabbar button').forEach(b=>b.classList.remove('active'));
-  btn.classList.add('active');
-  render();
+  setTab(btn.dataset.tab);
 });
 
 // ============================================================
