@@ -559,10 +559,29 @@ function categoryTotals(){
   const map = {};
   state.categories.forEach(c=>map[c.id]={...c, amount:0});
   state.expenses.filter(e=>e.type==='expense').forEach(e=>{
-    if(!map[e.category]) map[e.category] = {id:e.category, name:e.categoryName||'أخرى', color:'#9A8C6E', amount:0};
-    map[e.category].amount += Number(e.amount);
+    const k = expenseKey(e);
+    if(!map[k]) map[k] = {id:k, name:e.categoryName||'أخرى', color:'#9A8C6E', amount:0};
+    map[k].amount += Number(e.amount);
   });
   return Object.values(map).filter(c=>c.amount>0).sort((a,b)=>b.amount-a.amount);
+}
+// مفتاح تجميع العملية: الفئة، أو اسم الالتزام/المستحق لو من غير فئة
+function expenseKey(e){ return e.category || ('n:'+(e.categoryName||'أخرى')); }
+function matchesCat(e, catId){
+  if(catId==null || catId==='__null') return !e.category; // أرشيف قديم كان بيجمّع كل اللي من غير فئة في صف واحد
+  return expenseKey(e)===catId;
+}
+function attrSafe(v){ return String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;'); }
+function itemRowsHtml(items, accNameOf, catId){
+  return items.map(e=>`
+    <div class="txrow">
+      <div class="txicon">${catIcon(catId && catId[0]!=='_' ? catId : e.category)}</div>
+      <div class="txbody">
+        <div class="txname">${e.note || e.categoryName}</div>
+        <div class="txmeta">${accNameOf(e)}${e.date?' · '+e.date:''}</div>
+      </div>
+      <div class="txamt minus">- ${fmt(e.amount)}</div>
+    </div>`).join('');
 }
 function accountTotals(){
   const map = {};
@@ -647,7 +666,7 @@ function renderHome(){
     catsHtml = cats.map(c=>{
       const p = spent>0 ? Math.round((c.amount/spent)*100) : 0;
       return `
-      <div class="catrow catrow-clickable" data-catdetail="${c.id}">
+      <div class="catrow catrow-clickable" data-catdetail="${attrSafe(c.id)}">
         <div class="dot" style="background:${c.color}"></div>
         <div class="catname">${c.name}</div>
         <div class="catamt">${fmt(c.amount)} <span style="font-size:11px;color:var(--muted);font-weight:600;">ج.م</span></div>
@@ -962,9 +981,9 @@ async function registerBackgroundCheck(){
 }
 
 function openCategoryDetailSheet(catId){
-  const cat = state.categories.find(c=>c.id===catId) || {name: state.expenses.find(e=>e.category===catId)?.categoryName || 'الفئة', color:'#9A8C6E'};
+  const cat = state.categories.find(c=>c.id===catId) || {name: state.expenses.find(e=>e.type==='expense' && matchesCat(e,catId))?.categoryName || 'الفئة', color:'#9A8C6E'};
   const items = state.expenses
-    .filter(e=>e.type==='expense' && e.category===catId)
+    .filter(e=>e.type==='expense' && matchesCat(e,catId))
     .sort((a,b)=> (b.date||'').localeCompare(a.date||'') || b.id.localeCompare(a.id));
   const total = items.reduce((s,e)=>s+Number(e.amount),0);
 
@@ -1485,9 +1504,16 @@ async function openArchiveDetail(key){
     if(snap.exists) data = snap.data();
   }catch(e){ console.error(e); }
   if(!data){ showToast('تعذر تحميل بيانات الشهر'); return; }
+  showArchiveDetail(data);
+}
+
+function showArchiveDetail(data){
   const cats = (data.categoryTotals||[]).map(c=>`
-    <div class="catrow"><div class="dot" style="background:${c.color}"></div><div class="catname">${c.name}</div>
-    <div class="catamt">${fmt(c.amount)}</div></div>`).join('') || `<div class="empty">مفيش مصروفات مسجّلة.</div>`;
+    <div class="catrow catrow-clickable" data-archcat="${attrSafe(c.id==null?'__null':c.id)}" data-archcatname="${attrSafe(c.name)}" data-archcatcolor="${attrSafe(c.color||'#9A8C6E')}">
+      <div class="dot" style="background:${c.color}"></div><div class="catname">${c.name}</div>
+      <div class="catamt">${fmt(c.amount)}</div>
+      <div style="color:var(--muted);font-size:16px;">‹</div>
+    </div>`).join('') || `<div class="empty">مفيش مصروفات مسجّلة.</div>`;
   const accs = (data.accountBalances||[]).map(a=>`
     <div class="catrow"><div class="catname">${a.name}</div>
     <div class="catamt">${fmt(a.balance)} <span style="font-size:11px;color:var(--muted);font-weight:600;">ج.م</span></div></div>`).join('');
@@ -1497,12 +1523,37 @@ async function openArchiveDetail(key){
       <div class="card" style="margin:0;padding:14px;"><div class="catmini">المرتب</div><div style="font-weight:800;font-size:16px;">${fmt(data.salary)}</div></div>
       <div class="card" style="margin:0;padding:14px;"><div class="catmini">المصروف</div><div style="font-weight:800;font-size:16px;color:var(--red);">${fmt(data.totalExpenses)}</div></div>
     </div>
-    <h3 style="font-size:14px;">تفاصيل الفئات</h3>
+    <h3 style="font-size:14px;margin-bottom:4px;">تفاصيل الفئات</h3>
+    <div class="catmini" style="margin-bottom:6px;">اضغطي على أي فئة تشوفي اشتريتي إيه بالظبط</div>
     ${cats}
     ${accs ? `<h3 style="font-size:14px;margin-top:16px;">أرصدة الحسابات وقتها</h3>${accs}` : ''}
     <div class="smalllink" id="btnCancelSheet">إغلاق</div>
   `);
-  document.getElementById('btnCancelSheet').addEventListener('click', closeSheet);
+  document.getElementById('btnCancelSheet').addEventListener('click', ()=>closeSheet());
+  document.querySelectorAll('[data-archcat]').forEach(el=>el.addEventListener('click', ()=>{
+    showArchiveCategory(data, el.dataset.archcat, el.dataset.archcatname, el.dataset.archcatcolor);
+  }));
+}
+
+function showArchiveCategory(data, catId, catName, color){
+  const items = (data.expenses||[])
+    .filter(e=>e.type==='expense' && matchesCat(e, catId))
+    .sort((a,b)=> (b.date||'').localeCompare(a.date||'') || String(b.id).localeCompare(String(a.id)));
+  const total = items.reduce((t,e)=>t+Number(e.amount),0);
+  const rows = items.length
+    ? itemRowsHtml(items, e=>e.accountName||'', catId)
+    : `<div class="empty">مفيش تفاصيل محفوظة للفئة دي.</div>`;
+  openSheet(`
+    <h3><span class="dot" style="background:${color};display:inline-block;vertical-align:middle;margin-left:8px;"></span>${catName}</h3>
+    <div class="field" style="background:var(--card-warm);padding:14px;border-radius:14px;text-align:center;margin-bottom:10px;">
+      <div class="catmini">إجمالي "${catName}" في ${data.label}</div>
+      <div style="font-weight:900;font-size:26px;margin-top:4px;color:var(--red);">${fmt(total)} <span style="font-size:14px;color:var(--muted);font-weight:700;">ج.م</span></div>
+    </div>
+    <h3 style="font-size:14px;">العمليات (${items.length})</h3>
+    ${rows}
+    <div class="smalllink" id="btnBackArchive">رجوع لتفاصيل ${data.label}</div>
+  `);
+  document.getElementById('btnBackArchive').addEventListener('click', ()=>showArchiveDetail(data));
 }
 
 function openQuickAddSheet(accId, accName){
